@@ -1,0 +1,1636 @@
+<!DOCTYPE html>
+<html lang="en" class="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>GameVault — Local ZIP Game Library</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
+  <script>
+    tailwind.config = {
+      darkMode: 'class',
+      theme: {
+        extend: {
+          fontFamily: { sans: ['Inter', 'system-ui', 'sans-serif'] },
+          colors: {
+            vault: {
+              bg: '#090b10',
+              surface: '#111520',
+              card: '#171c2b',
+              border: '#262e45',
+            }
+          }
+        }
+      }
+    };
+  </script>
+  <style>
+    * { -webkit-tap-highlight-color: transparent; }
+    body {
+      background-color: #090b10;
+      color: #f1f5f9;
+      overscroll-behavior-y: none;
+    }
+    .drop-active {
+      border-color: #6366f1 !important;
+      background-color: rgba(99, 102, 241, 0.08) !important;
+    }
+    @keyframes fadeIn {
+      from { opacity: 0; transform: translateY(6px); }
+      to { opacity: 1; transform: translateY(0); }
+    }
+    .animate-fade-in { animation: fadeIn 0.2s ease-out forwards; }
+    /* Visually hidden file input (never display:none) so Android Chrome & WebViews reliably trigger the picker */
+    .sr-file-input {
+      position: absolute;
+      width: 1px;
+      height: 1px;
+      padding: 0;
+      margin: -1px;
+      overflow: hidden;
+      clip: rect(0, 0, 0, 0);
+      white-space: nowrap;
+      border: 0;
+      opacity: 0;
+      pointer-events: none;
+    }
+  </style>
+</head>
+<body class="min-h-screen flex flex-col font-sans antialiased selection:bg-indigo-500/30">
+
+  <!-- Visually Hidden File Inputs (accessible to Android WebViews & Chrome) -->
+  <input id="input-new-zip" type="file" accept=".zip,application/zip,application/x-zip-compressed" class="sr-file-input" />
+  <input id="input-update-zip" type="file" accept=".zip,application/zip,application/x-zip-compressed" class="sr-file-input" />
+  <input id="input-single-file" type="file" class="sr-file-input" />
+
+  <!-- Top Navigation Header -->
+  <header class="sticky top-0 z-30 bg-vault-surface/90 backdrop-blur-md border-b border-vault-border px-4 py-3 sm:px-6">
+    <div class="max-w-6xl mx-auto flex flex-wrap items-center justify-between gap-3">
+      <div class="flex items-center gap-3">
+        <div class="w-10 h-10 rounded-xl bg-gradient-to-br from-indigo-500 to-violet-600 flex items-center justify-center shadow-lg shadow-indigo-500/20">
+          <svg class="w-6 h-6 text-white" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M14.752 11.168l-3.197-2.132A1 1 0 0010 9.87v4.263a1 1 0 001.555.832l3.197-2.132a1 1 0 000-1.664z" />
+            <path stroke-linecap="round" stroke-linejoin="round" d="M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
+          </svg>
+        </div>
+        <div>
+          <h1 class="text-lg sm:text-xl font-extrabold tracking-tight text-white leading-tight">GameVault</h1>
+          <p class="text-[11px] sm:text-xs text-slate-400 font-medium">Offline Browser Game Library &amp; ZIP Runner</p>
+        </div>
+      </div>
+
+      <div class="flex items-center gap-2 sm:gap-3 ml-auto">
+        <div class="hidden sm:flex items-center gap-2 px-3 py-1.5 rounded-full bg-vault-card border border-vault-border text-xs text-slate-300">
+          <span class="w-2 h-2 rounded-full bg-emerald-400"></span>
+          <span id="storage-indicator">0 B used</span>
+        </div>
+        <button id="btn-add-game" type="button"
+          class="flex items-center gap-2 px-4 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 active:scale-[0.98] text-white text-sm font-semibold shadow-lg shadow-indigo-600/25 transition">
+          <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2.5" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M12 4v16m8-8H4" />
+          </svg>
+          <span>Add Game (.zip)</span>
+        </button>
+      </div>
+    </div>
+    <div id="jszip-warning" class="hidden mt-2 px-3 py-2 rounded-xl bg-red-950/90 border border-red-500/50 text-red-200 text-xs font-medium">
+      ZIP support could not load. Connect to the internet and reload GameVault to load the ZIP library.
+    </div>
+    <div class="sm:hidden mt-2 flex items-center justify-between text-[11px] text-slate-400 px-1">
+      <span class="flex items-center gap-1.5">
+        <span class="w-2 h-2 rounded-full bg-emerald-400"></span>
+        <span>IndexedDB Local Storage</span>
+      </span>
+      <span id="storage-indicator-mobile" class="font-medium text-slate-300">0 B used</span>
+    </div>
+  </header>
+
+  <!-- Main Content -->
+  <main class="flex-1 w-full max-w-6xl mx-auto px-4 py-5 sm:px-6 sm:py-8">
+    <div id="dropzone"
+      class="hidden mb-6 border-2 border-dashed border-vault-border rounded-2xl p-4 sm:p-5 text-center bg-vault-surface/50 transition cursor-pointer hover:border-indigo-500/60">
+      <p class="text-sm text-slate-300">
+        <span class="font-semibold text-indigo-400">Tap to add a new game ZIP</span> or drag &amp; drop a <code class="px-1.5 py-0.5 rounded bg-vault-card text-xs font-mono">.zip</code> here
+      </p>
+    </div>
+
+    <div id="library-header" class="hidden flex items-center justify-between mb-4">
+      <h2 class="text-sm font-semibold uppercase tracking-wider text-slate-400">
+        Your Games (<span id="game-count">0</span>)
+      </h2>
+      <span class="text-xs text-slate-500">100% Stored on Device</span>
+    </div>
+
+    <!-- Empty State -->
+    <section id="empty-state" class="animate-fade-in max-w-xl mx-auto mt-4 sm:mt-10">
+      <div id="empty-dropzone"
+        class="rounded-3xl border-2 border-dashed border-vault-border bg-vault-surface p-7 sm:p-10 text-center transition cursor-pointer hover:border-indigo-500/70">
+        <div class="w-16 h-16 mx-auto mb-5 rounded-2xl bg-indigo-500/15 border border-indigo-500/30 flex items-center justify-center">
+          <svg class="w-8 h-8 text-indigo-400" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M7 16a4 4 0 01-.88-7.903A5 5 0 1115.9 6L16 6a5 5 0 011 9.9M15 13l-3-3m0 0l-3 3m3-3v12" />
+          </svg>
+        </div>
+        <h2 class="text-xl sm:text-2xl font-bold text-white mb-2">Store &amp; Play Browser Games Locally</h2>
+        <p class="text-sm text-slate-400 mb-6 leading-relaxed">
+          Drop any HTML/JS/3D game <code class="font-mono text-indigo-300">.zip</code> (including Three.js, ES modules, <code class="font-mono text-indigo-300">.glb</code> models, <code class="font-mono text-indigo-300">.wasm</code>, fonts &amp; images). GameVault saves everything privately on your phone via IndexedDB—no server upload needed.
+        </p>
+
+        <button id="btn-empty-add" type="button"
+          class="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-6 py-3.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 active:scale-[0.98] text-white font-semibold shadow-lg shadow-indigo-600/30 transition mb-6">
+          <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2.5" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M12 4v16m8-8H4" />
+          </svg>
+          <span>Select Game ZIP File</span>
+        </button>
+
+        <div class="grid grid-cols-1 sm:grid-cols-3 gap-3 text-left pt-5 border-t border-vault-border">
+          <div class="p-3 rounded-xl bg-vault-card/70">
+            <p class="text-xs font-semibold text-white mb-0.5">1. Upload ZIP</p>
+            <p class="text-[11px] text-slate-400">Auto-detects <code class="font-mono">index.html</code> &amp; strips wrapper folders.</p>
+          </div>
+          <div class="p-3 rounded-xl bg-vault-card/70">
+            <p class="text-xs font-semibold text-white mb-0.5">2. Tap Play</p>
+            <p class="text-[11px] text-slate-400">Runs offline with Blob URLs &amp; import-map expansion.</p>
+          </div>
+          <div class="p-3 rounded-xl bg-vault-card/70">
+            <p class="text-xs font-semibold text-white mb-0.5">3. Update Anytime</p>
+            <p class="text-[11px] text-slate-400">Swap a newer ZIP or single file right in place.</p>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Game Library Grid -->
+    <section id="game-grid" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4 sm:gap-5"></section>
+  </main>
+
+  <!-- Toast Container -->
+  <div id="toast-container" class="fixed bottom-4 left-1/2 -translate-x-1/2 z-[120] flex flex-col gap-2 w-[92vw] max-w-sm pointer-events-none"></div>
+
+  <!-- Progress Overlay -->
+  <div id="progress-overlay" class="hidden fixed inset-0 z-[110] bg-black/75 backdrop-blur-sm flex items-center justify-center p-4">
+    <div class="w-full max-w-sm rounded-2xl bg-vault-surface border border-vault-border p-6 shadow-2xl">
+      <div class="flex items-center gap-3 mb-4">
+        <div class="w-8 h-8 border-2 border-indigo-500 border-t-transparent rounded-full animate-spin"></div>
+        <div>
+          <h3 id="progress-title" class="text-sm font-bold text-white">Extracting Game...</h3>
+          <p id="progress-subtitle" class="text-xs text-slate-400">Please keep this tab open</p>
+        </div>
+      </div>
+      <div class="w-full h-2 rounded-full bg-vault-card overflow-hidden">
+        <div id="progress-bar" class="h-full bg-indigo-500 transition-all duration-150" style="width: 0%"></div>
+      </div>
+      <p id="progress-detail" class="mt-2 text-[11px] font-mono text-slate-400 truncate">Preparing...</p>
+    </div>
+  </div>
+
+  <!-- Confirm Delete Modal -->
+  <div id="confirm-modal" class="hidden fixed inset-0 z-[105] bg-black/75 backdrop-blur-sm flex items-center justify-center p-4">
+    <div class="w-full max-w-sm rounded-2xl bg-vault-surface border border-vault-border p-5 shadow-2xl animate-fade-in">
+      <h3 class="text-base font-bold text-white mb-1.5">Delete Game?</h3>
+      <p id="confirm-message" class="text-sm text-slate-400 mb-5">This will permanently remove all extracted files for this game from your browser.</p>
+      <div class="flex items-center justify-end gap-2">
+        <button id="btn-confirm-cancel" type="button" class="px-4 py-2 rounded-xl bg-vault-card hover:bg-slate-700 text-slate-200 text-sm font-medium transition">Cancel</button>
+        <button id="btn-confirm-ok" type="button" class="px-4 py-2 rounded-xl bg-red-600 hover:bg-red-500 text-white text-sm font-semibold transition">Delete</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Rename Modal -->
+  <div id="rename-modal" class="hidden fixed inset-0 z-[105] bg-black/75 backdrop-blur-sm flex items-center justify-center p-4">
+    <div class="w-full max-w-sm rounded-2xl bg-vault-surface border border-vault-border p-5 shadow-2xl animate-fade-in">
+      <h3 class="text-base font-bold text-white mb-3">Rename Game</h3>
+      <input id="rename-input" type="text" placeholder="Enter game name"
+        class="w-full px-3.5 py-2.5 rounded-xl bg-vault-card border border-vault-border text-sm text-white placeholder-slate-500 focus:outline-none focus:border-indigo-500 mb-4" />
+      <div class="flex items-center justify-end gap-2">
+        <button id="btn-rename-cancel" type="button" class="px-4 py-2 rounded-xl bg-vault-card hover:bg-slate-700 text-slate-200 text-sm font-medium transition">Cancel</button>
+        <button id="btn-rename-save" type="button" class="px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-sm font-semibold transition">Save</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- File Browser Modal -->
+  <div id="files-modal" class="hidden fixed inset-0 z-[90] bg-black/80 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4">
+    <div class="w-full sm:max-w-4xl h-[92vh] sm:h-[85vh] rounded-t-3xl sm:rounded-2xl bg-vault-surface border border-vault-border flex flex-col overflow-hidden shadow-2xl animate-fade-in">
+      <div class="flex items-center justify-between px-4 py-3.5 border-b border-vault-border bg-vault-card/60">
+        <div class="min-w-0 pr-3">
+          <h3 id="files-modal-title" class="text-sm sm:text-base font-bold text-white truncate">Game Files</h3>
+          <p id="files-modal-meta" class="text-[11px] text-slate-400"></p>
+        </div>
+        <div class="flex items-center gap-2 shrink-0">
+          <button id="btn-add-single-file" type="button"
+            class="px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-semibold transition">
+            + Add/Replace File
+          </button>
+          <button id="btn-close-files" type="button"
+            class="p-1.5 rounded-lg bg-vault-card hover:bg-slate-700 text-slate-300 transition" aria-label="Close">
+            <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12" />
+            </svg>
+          </button>
+        </div>
+      </div>
+
+      <div class="px-4 py-2.5 border-b border-vault-border bg-vault-surface">
+        <input id="file-search" type="text" placeholder="Filter files (e.g. .js, .glb, index.html)..."
+          class="w-full px-3.5 py-2 rounded-xl bg-vault-card border border-vault-border text-sm text-white placeholder-slate-500 focus:outline-none focus:border-indigo-500" />
+      </div>
+
+      <div class="flex-1 flex flex-col sm:flex-row min-h-0 overflow-hidden">
+        <div id="file-list" class="flex-1 sm:w-1/2 overflow-y-auto divide-y divide-vault-border/60 p-1"></div>
+        <div id="file-inspector" class="hidden sm:flex flex-col flex-1 sm:w-1/2 border-t sm:border-t-0 sm:border-l border-vault-border bg-[#0b0e16] min-h-0">
+          <div class="flex items-center justify-between px-3 py-2 border-b border-vault-border bg-vault-card/50">
+            <span id="inspector-path" class="text-xs font-mono text-indigo-300 truncate">Select a file to inspect</span>
+            <button id="btn-replace-inspected" type="button" class="hidden text-[11px] font-semibold text-indigo-400 hover:text-indigo-300 ml-2 shrink-0">Replace</button>
+          </div>
+          <pre id="inspector-content" class="flex-1 p-3 text-xs font-mono text-slate-300 overflow-auto whitespace-pre-wrap break-all leading-relaxed">Tap any text file (.html, .js, .css, .md, .json) to inspect its contents.</pre>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Full-Screen Game Player Overlay -->
+  <div id="player-overlay" class="hidden fixed inset-0 z-[100] bg-black flex flex-col">
+    <div class="flex items-center justify-between gap-2 px-3 py-2 bg-vault-surface border-b border-vault-border shrink-0">
+      <div class="flex items-center gap-2 min-w-0">
+        <button id="btn-player-back" type="button"
+          class="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-vault-card hover:bg-slate-700 text-white text-xs font-semibold transition shrink-0">
+          <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M15 19l-7-7 7-7" />
+          </svg>
+          <span>Library</span>
+        </button>
+        <span id="player-title" class="text-xs sm:text-sm font-bold text-white truncate">Playing</span>
+      </div>
+
+      <div class="flex items-center gap-1.5 shrink-0">
+        <button id="btn-player-reload" type="button" title="Reload Game"
+          class="p-2 rounded-lg bg-vault-card hover:bg-slate-700 text-slate-200 transition">
+          <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15" />
+          </svg>
+        </button>
+        <button id="btn-player-console" type="button" title="Toggle Console Logs"
+          class="flex items-center gap-1 px-2.5 py-2 rounded-lg bg-vault-card hover:bg-slate-700 text-slate-200 text-xs font-semibold transition">
+          <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M8 9l3 3-3 3m5 0h3M5 20h14a2 2 0 002-2V6a2 2 0 00-2-2H5a2 2 0 00-2 2v12a2 2 0 002 2z" />
+          </svg>
+          <span id="console-badge" class="hidden px-1.5 py-0.5 rounded-full bg-red-500 text-white text-[10px] leading-none">0</span>
+        </button>
+        <button id="btn-player-fullscreen" type="button" title="Fullscreen"
+          class="p-2 rounded-lg bg-vault-card hover:bg-slate-700 text-slate-200 transition">
+          <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M4 8V4m0 0h4M4 4l5 5m11-1V4m0 0h-4m4 0l-5 5M4 16v4m0 0h4m-4 0l5-5m11 5l-5-5m5 5v-4m0 4h-4" />
+          </svg>
+        </button>
+      </div>
+    </div>
+
+    <div class="relative flex-1 bg-black overflow-hidden">
+      <iframe id="game-iframe" class="w-full h-full border-0 bg-black"
+        sandbox="allow-scripts allow-same-origin allow-forms allow-modals allow-pointer-lock allow-downloads allow-popups"></iframe>
+    </div>
+
+    <div id="player-console" class="hidden h-44 sm:h-52 bg-[#0a0d14] border-t border-vault-border flex flex-col shrink-0">
+      <div class="flex items-center justify-between px-3 py-1.5 border-b border-vault-border bg-vault-card/60">
+        <span class="text-[11px] font-mono font-semibold text-slate-300">Runtime Console</span>
+        <button id="btn-clear-console" type="button" class="text-[11px] text-slate-400 hover:text-white">Clear</button>
+      </div>
+      <div id="console-logs" class="flex-1 overflow-y-auto p-2.5 font-mono text-[11px] space-y-1 text-slate-300"></div>
+    </div>
+  </div>
+
+  <!-- Application Script -->
+  <script>
+    (function () {
+      'use strict';
+
+      // ============================================================
+      // 1. CONSTANTS & HELPERS
+      // ============================================================
+      const DB_NAME = 'GameVaultDB';
+      const DB_VERSION = 1;
+      const STORE_GAMES = 'games';
+      const STORE_FILES = 'files';
+
+      const CLOSE_SCRIPT = '<' + '/script>';
+
+      const MIME_MAP = {
+        html: 'text/html',
+        htm: 'text/html',
+        js: 'text/javascript',
+        mjs: 'text/javascript',
+        css: 'text/css',
+        json: 'application/json',
+        wasm: 'application/wasm',
+        glb: 'model/gltf-binary',
+        gltf: 'model/gltf+json',
+        hdr: 'application/octet-stream',
+        bin: 'application/octet-stream',
+        png: 'image/png',
+        jpg: 'image/jpeg',
+        jpeg: 'image/jpeg',
+        gif: 'image/gif',
+        webp: 'image/webp',
+        svg: 'image/svg+xml',
+        ico: 'image/x-icon',
+        ttf: 'font/ttf',
+        otf: 'font/otf',
+        woff: 'font/woff',
+        woff2: 'font/woff2',
+        mp3: 'audio/mpeg',
+        ogg: 'audio/ogg',
+        wav: 'audio/wav',
+        mp4: 'video/mp4',
+        md: 'text/markdown',
+        txt: 'text/plain',
+        csv: 'text/csv',
+        xml: 'application/xml'
+      };
+
+      const TEXT_EXTS = new Set(['html', 'htm', 'js', 'mjs', 'css', 'json', 'md', 'txt', 'svg', 'csv', 'xml']);
+
+      function getExt(path) {
+        const clean = path.split('?')[0].split('#')[0];
+        const idx = clean.lastIndexOf('.');
+        return idx >= 0 ? clean.slice(idx + 1).toLowerCase() : '';
+      }
+
+      function escapeHtml(str) {
+        return String(str == null ? '' : str)
+          .replace(/&/g, '&amp;')
+          .replace(/</g, '&lt;')
+          .replace(/>/g, '&gt;')
+          .replace(/"/g, '&quot;')
+          .replace(/'/g, '&#39;');
+      }
+
+      function getMimeType(path) {
+        return MIME_MAP[getExt(path)] || 'application/octet-stream';
+      }
+
+      function isTextFile(path) {
+        return TEXT_EXTS.has(getExt(path));
+      }
+
+      function formatBytes(bytes) {
+        if (!bytes || bytes <= 0) return '0 B';
+        const units = ['B', 'KB', 'MB', 'GB'];
+        const i = Math.min(Math.floor(Math.log(bytes) / Math.log(1024)), units.length - 1);
+        return (bytes / Math.pow(1024, i)).toFixed(i === 0 ? 0 : 1) + ' ' + units[i];
+      }
+
+      function timeAgo(ts) {
+        const diff = Math.max(0, Date.now() - ts);
+        const sec = Math.floor(diff / 1000);
+        if (sec < 60) return 'Just now';
+        const min = Math.floor(sec / 60);
+        if (min < 60) return min + 'm ago';
+        const hr = Math.floor(min / 60);
+        if (hr < 24) return hr + 'h ago';
+        const d = Math.floor(hr / 24);
+        if (d < 30) return d + 'd ago';
+        return new Date(ts).toLocaleDateString();
+      }
+
+      function normalizePath(path) {
+        return path.replace(/\\/g, '/').replace(/^(\.\/)+/, '').replace(/\/+/g, '/').replace(/^\/+/, '');
+      }
+
+      function resolveRelativePath(baseDir, target) {
+        if (!target || /^(https?:|data:|blob:|mailto:|tel:|#)/i.test(target.trim())) return null;
+        const cleanTarget = target.trim().split('?')[0].split('#')[0].replace(/\\/g, '/');
+        if (!cleanTarget) return null;
+        const cleanBase = (baseDir || '').replace(/\\/g, '/').replace(/^\/+|\/+$/g, '');
+        const rawParts = (cleanTarget.startsWith('/') ? '' : cleanBase).split('/').concat(cleanTarget.split('/'));
+        const resolved = [];
+        for (let i = 0; i < rawParts.length; i++) {
+          const p = rawParts[i];
+          if (!p || p === '.') continue;
+          if (p === '..') resolved.pop();
+          else resolved.push(p);
+        }
+        return resolved.join('/');
+      }
+      function lookupUrlWithFallback(resolvedPath, urlMap, lowerUrlMap) {
+        if (!resolvedPath) return null;
+        if (urlMap[resolvedPath]) return urlMap[resolvedPath];
+        if (lowerUrlMap) {
+          const lower = resolvedPath.toLowerCase();
+          if (lowerUrlMap[lower]) return lowerUrlMap[lower];
+        }
+        return null;
+      }
+
+      function resolveModuleSpecifier(spec, jsDir, urlMap, lowerUrlMap, exactImports, prefixImports) {
+        if (!spec || /^(https?:|data:|blob:)/i.test(spec)) return null;
+        if (exactImports[spec]) return exactImports[spec];
+        for (let i = 0; i < prefixImports.length; i++) {
+          const prefix = prefixImports[i][0];
+          const target = prefixImports[i][1];
+          if (spec.startsWith(prefix)) {
+            if (/^(https?:|data:|blob:)/i.test(target)) {
+              return target + spec.slice(prefix.length);
+            }
+            const joined = normalizePath(target + spec.slice(prefix.length));
+            const mappedPrefix = lookupUrlWithFallback(joined, urlMap, lowerUrlMap);
+            if (mappedPrefix) return mappedPrefix;
+          }
+        }
+        const resolved = resolveRelativePath(jsDir, spec);
+        return lookupUrlWithFallback(resolved, urlMap, lowerUrlMap);
+      }
+
+      function rewriteJsImports(jsText, jsDir, urlMap, lowerUrlMap, exactImports, prefixImports) {
+        // 1. Static imports/re-exports with "from" (including multiline { ... }, export *, export * as ns)
+        let out = jsText.replace(
+          /(\b(?:import|export)\s+(?:[\s\S]*?\s+from\s+))(['"`])([^'"`\n]+)\2/g,
+          function (match, pre, quote, spec) {
+            const mapped = resolveModuleSpecifier(spec, jsDir, urlMap, lowerUrlMap, exactImports, prefixImports);
+            return mapped ? pre + quote + mapped + quote : match;
+          }
+        );
+
+        // 2. Side-effect imports: import "./path" or import '../path'
+        out = out.replace(
+          /(\bimport\s+)(['"])([^'"\n]+)\2/g,
+          function (match, pre, quote, spec) {
+            const mapped = resolveModuleSpecifier(spec, jsDir, urlMap, lowerUrlMap, exactImports, prefixImports);
+            return mapped ? pre + quote + mapped + quote : match;
+          }
+        );
+
+        // 3. Dynamic imports: import("./path"), import('./path'), import(`./path`)
+        out = out.replace(
+          /(\bimport\s*\(\s*)(['"`])([^'"`\n$]+)\2(\s*\))/g,
+          function (match, pre, quote, spec, post) {
+            const mapped = resolveModuleSpecifier(spec, jsDir, urlMap, lowerUrlMap, exactImports, prefixImports);
+            return mapped ? pre + quote + mapped + quote + post : match;
+          }
+        );
+
+        return out;
+      }
+
+      // ============================================================
+      // 2. INDEXEDDB STORAGE
+      // ============================================================
+      let dbInstance = null;
+
+      function openDB() {
+        if (dbInstance) return Promise.resolve(dbInstance);
+        return new Promise(function (resolve, reject) {
+          const req = indexedDB.open(DB_NAME, DB_VERSION);
+          req.onupgradeneeded = function (e) {
+            const db = e.target.result;
+            if (!db.objectStoreNames.contains(STORE_GAMES)) {
+              db.createObjectStore(STORE_GAMES, { keyPath: 'id' });
+            }
+            if (!db.objectStoreNames.contains(STORE_FILES)) {
+              const fileStore = db.createObjectStore(STORE_FILES, { keyPath: 'key' });
+              fileStore.createIndex('gameId', 'gameId', { unique: false });
+            }
+          };
+          req.onsuccess = function (e) {
+            dbInstance = e.target.result;
+            resolve(dbInstance);
+          };
+          req.onerror = function (e) { reject(e.target.error); };
+        });
+      }
+
+      async function getAllGames() {
+        const db = await openDB();
+        return new Promise(function (resolve, reject) {
+          const tx = db.transaction(STORE_GAMES, 'readonly');
+          const req = tx.objectStore(STORE_GAMES).getAll();
+          req.onsuccess = function () {
+            resolve((req.result || []).sort(function (a, b) { return b.updatedAt - a.updatedAt; }));
+          };
+          req.onerror = function () { reject(req.error); };
+        });
+      }
+
+      async function saveGameRecord(game) {
+        const db = await openDB();
+        return new Promise(function (resolve, reject) {
+          const tx = db.transaction(STORE_GAMES, 'readwrite');
+          tx.objectStore(STORE_GAMES).put(game);
+          tx.oncomplete = function () { resolve(); };
+          tx.onerror = function () { reject(tx.error); };
+        });
+      }
+
+      async function getGameFiles(gameId) {
+        const db = await openDB();
+        return new Promise(function (resolve, reject) {
+          const tx = db.transaction(STORE_FILES, 'readonly');
+          const idx = tx.objectStore(STORE_FILES).index('gameId');
+          const req = idx.getAll(gameId);
+          req.onsuccess = function () { resolve(req.result || []); };
+          req.onerror = function () { reject(req.error); };
+        });
+      }
+
+      async function saveGameFiles(gameId, fileEntries, replaceExisting) {
+        const db = await openDB();
+        return new Promise(function (resolve, reject) {
+          const tx = db.transaction(STORE_FILES, 'readwrite');
+          const store = tx.objectStore(STORE_FILES);
+
+          function writeAll() {
+            for (let i = 0; i < fileEntries.length; i++) {
+              const f = fileEntries[i];
+              store.put({
+                key: gameId + '::' + f.path,
+                gameId: gameId,
+                path: f.path,
+                mimeType: f.mimeType,
+                size: f.size,
+                blob: f.blob
+              });
+            }
+          }
+
+          if (replaceExisting) {
+            const idx = store.index('gameId');
+            const cursorReq = idx.openKeyCursor(IDBKeyRange.only(gameId));
+            cursorReq.onsuccess = function (e) {
+              const cursor = e.target.result;
+              if (cursor) {
+                store.delete(cursor.primaryKey);
+                cursor.continue();
+              } else {
+                writeAll();
+              }
+            };
+          } else {
+            writeAll();
+          }
+
+          tx.oncomplete = function () { resolve(); };
+          tx.onerror = function () { reject(tx.error); };
+        });
+      }
+
+      async function putSingleFile(gameId, path, blob) {
+        const db = await openDB();
+        const mimeType = getMimeType(path);
+        const norm = normalizePath(path);
+        await new Promise(function (resolve, reject) {
+          const tx = db.transaction(STORE_FILES, 'readwrite');
+          tx.objectStore(STORE_FILES).put({
+            key: gameId + '::' + norm,
+            gameId: gameId,
+            path: norm,
+            mimeType: mimeType,
+            size: blob.size,
+            blob: blob
+          });
+          tx.oncomplete = function () { resolve(); };
+          tx.onerror = function () { reject(tx.error); };
+        });
+
+        const files = await getGameFiles(gameId);
+        const totalSize = files.reduce(function (acc, f) { return acc + (f.size || 0); }, 0);
+        const games = await getAllGames();
+        const game = games.find(function (g) { return g.id === gameId; });
+        if (game) {
+          game.fileCount = files.length;
+          game.totalSize = totalSize;
+          game.updatedAt = Date.now();
+          await saveGameRecord(game);
+        }
+      }
+
+      async function deleteGame(gameId) {
+        const db = await openDB();
+        return new Promise(function (resolve, reject) {
+          const tx = db.transaction([STORE_GAMES, STORE_FILES], 'readwrite');
+          tx.objectStore(STORE_GAMES).delete(gameId);
+          const idx = tx.objectStore(STORE_FILES).index('gameId');
+          const cursorReq = idx.openKeyCursor(IDBKeyRange.only(gameId));
+          cursorReq.onsuccess = function (e) {
+            const cursor = e.target.result;
+            if (cursor) {
+              tx.objectStore(STORE_FILES).delete(cursor.primaryKey);
+              cursor.continue();
+            }
+          };
+          tx.oncomplete = function () { resolve(); };
+          tx.onerror = function () { reject(tx.error); };
+        });
+      }
+
+      // ============================================================
+      // 3. UI STATE & FEEDBACK
+      // ============================================================
+      const state = {
+        games: [],
+        activeGameId: null,
+        updatingGameId: null,
+        renamingGameId: null,
+        activeFiles: [],
+        replaceTargetPath: null,
+        activeBlobUrls: [],
+        errorCount: 0,
+        confirmCallback: null
+      };
+
+      function el(id) {
+        return document.getElementById(id);
+      }
+
+      function showToast(msg, type) {
+        const kind = type || 'info';
+        const colors = {
+          info: 'bg-vault-card border-vault-border text-white',
+          success: 'bg-emerald-950/95 border-emerald-600/50 text-emerald-100',
+          error: 'bg-red-950/95 border-red-600/50 text-red-100'
+        };
+        const toast = document.createElement('div');
+        toast.className = 'pointer-events-auto px-4 py-3 rounded-xl border text-xs sm:text-sm font-medium shadow-xl animate-fade-in ' + (colors[kind] || colors.info);
+        toast.textContent = msg;
+        el('toast-container').appendChild(toast);
+        setTimeout(function () {
+          toast.style.opacity = '0';
+          toast.style.transition = 'opacity 0.25s ease';
+          setTimeout(function () { toast.remove(); }, 260);
+        }, 3200);
+      }
+
+      function setProgress(visible, title, subtitle, pct, detail) {
+        el('progress-overlay').classList.toggle('hidden', !visible);
+        if (visible) {
+          el('progress-title').textContent = title || 'Working...';
+          el('progress-subtitle').textContent = subtitle || '';
+          el('progress-bar').style.width = Math.max(0, Math.min(100, pct || 0)) + '%';
+          el('progress-detail').textContent = detail || '';
+        }
+      }
+
+      function openConfirm(message, onConfirm) {
+        el('confirm-message').textContent = message;
+        state.confirmCallback = onConfirm;
+        el('confirm-modal').classList.remove('hidden');
+      }
+
+      function openRename(gameId) {
+        const game = state.games.find(function (g) { return g.id === gameId; });
+        if (!game) return;
+        state.renamingGameId = gameId;
+        el('rename-input').value = game.name;
+        el('rename-modal').classList.remove('hidden');
+        setTimeout(function () { el('rename-input').focus(); }, 50);
+      }
+
+      // ============================================================
+      // 4. ZIP EXTRACTION & WRAPPER FOLDER STRIPPING
+      // ============================================================
+      function detectRootPrefix(paths) {
+        if (!paths.length) return '';
+        if (paths.some(function (p) { return p.toLowerCase() === 'index.html'; })) return '';
+
+        const firstSegments = new Set(paths.map(function (p) { return p.split('/')[0]; }));
+        if (firstSegments.size === 1) {
+          const folder = Array.from(firstSegments)[0];
+          const prefix = folder + '/';
+          if (paths.every(function (p) { return p.startsWith(prefix); })) return prefix;
+        }
+
+        const htmlCandidates = paths
+          .filter(function (p) { return /(^|\/)index\.html?$/i.test(p); })
+          .sort(function (a, b) { return a.length - b.length; });
+        if (htmlCandidates.length) {
+          const best = htmlCandidates[0];
+          const slash = best.lastIndexOf('/');
+          return slash >= 0 ? best.slice(0, slash + 1) : '';
+        }
+        return '';
+      }
+
+      function prettyGameName(filename) {
+        return filename
+          .replace(/\.zip$/i, '')
+          .replace(/[-_]+/g, ' ')
+          .replace(/\b\w/g, function (c) { return c.toUpperCase(); })
+          .trim() || 'Untitled Game';
+      }
+
+      // Validate the archive before handing it to JSZip. This gives Android users
+      // a useful diagnosis when a download is incomplete or the picker returns
+      // a non-ZIP document with a .zip filename.
+      function validateZipBuffer(buffer) {
+        const bytes = new Uint8Array(buffer);
+        if (bytes.length < 22) {
+          throw new Error('This file is too small to be a complete ZIP archive. Re-download it, then try again.');
+        }
+        const hasLocalHeader = bytes.length >= 4 && bytes[0] === 0x50 && bytes[1] === 0x4b &&
+          (bytes[2] === 0x03 && bytes[3] === 0x04 || bytes[2] === 0x05 && bytes[3] === 0x06 || bytes[2] === 0x07 && bytes[3] === 0x08);
+        if (!hasLocalHeader) {
+          throw new Error('The selected file does not have a ZIP signature. Make sure you selected the actual .zip archive, not a folder, shortcut, or preview file.');
+        }
+        // ZIP end-of-central-directory must be in the final 65,557 bytes.
+        const min = Math.max(0, bytes.length - 65557);
+        let foundEnd = false;
+        for (let i = bytes.length - 22; i >= min; i--) {
+          if (bytes[i] === 0x50 && bytes[i + 1] === 0x4b && bytes[i + 2] === 0x05 && bytes[i + 3] === 0x06) {
+            const commentLength = bytes[i + 20] | (bytes[i + 21] << 8);
+            if (i + 22 + commentLength <= bytes.length) { foundEnd = true; break; }
+          }
+        }
+        if (!foundEnd) {
+          throw new Error('The ZIP archive is incomplete or damaged: its end-of-central-directory record is missing. The 6.69 MB file may have downloaded incompletely. Re-download it or extract it and create a new ZIP, then import the new file.');
+        }
+      }
+
+      async function handleZipUpload(file, existingGameId) {
+        if (!file) return;
+        if (typeof JSZip === 'undefined') {
+          el('jszip-warning').classList.remove('hidden');
+          showToast('ZIP support could not load. Connect to the internet, reload GameVault, and try again.', 'error');
+          return;
+        }
+        try {
+          setProgress(true, existingGameId ? 'Updating Game...' : 'Importing Game...', file.name, 5, 'Reading ZIP archive...');
+          const zipBuffer = await file.arrayBuffer();
+          validateZipBuffer(zipBuffer);
+          const zip = await JSZip.loadAsync(zipBuffer, { checkCRC32: false, createFolders: false });
+
+          const rawEntries = [];
+          zip.forEach(function (relativePath, zipEntry) {
+            if (zipEntry.dir) return;
+            const norm = normalizePath(relativePath);
+            if (norm.startsWith('__MACOSX/') || norm.endsWith('/.DS_Store') || norm === '.DS_Store') return;
+            rawEntries.push({ norm: norm, zipEntry: zipEntry });
+          });
+
+          if (!rawEntries.length) {
+            throw new Error('The ZIP archive appears to be empty.');
+          }
+
+          const rootPrefix = detectRootPrefix(rawEntries.map(function (e) { return e.norm; }));
+          const extractedFiles = [];
+          let totalSize = 0;
+
+          for (let i = 0; i < rawEntries.length; i++) {
+            const item = rawEntries[i];
+            const cleanPath = rootPrefix && item.norm.startsWith(rootPrefix)
+              ? item.norm.slice(rootPrefix.length)
+              : item.norm;
+            if (!cleanPath) continue;
+
+            const pct = 10 + Math.round(((i + 1) / rawEntries.length) * 75);
+            setProgress(true, existingGameId ? 'Updating Game...' : 'Importing Game...', (i + 1) + ' / ' + rawEntries.length + ' files', pct, cleanPath);
+
+            const arrBuf = await item.zipEntry.async('arraybuffer');
+            const mimeType = getMimeType(cleanPath);
+            const blob = new Blob([arrBuf], { type: mimeType });
+            totalSize += blob.size;
+            extractedFiles.push({
+              path: cleanPath,
+              mimeType: mimeType,
+              size: blob.size,
+              blob: blob
+            });
+          }
+
+          const indexHtml = extractedFiles.find(function (f) { return f.path.toLowerCase() === 'index.html'; });
+          const anyHtml = extractedFiles.find(function (f) { return /\.html?$/i.test(f.path); });
+          const entryCandidate = indexHtml ? indexHtml.path : (anyHtml ? anyHtml.path : 'index.html');
+
+          const gameId = existingGameId || ('game_' + Date.now() + '_' + Math.random().toString(36).slice(2, 7));
+          let gameRecord;
+          if (existingGameId) {
+            const prev = state.games.find(function (g) { return g.id === existingGameId; });
+            gameRecord = {
+              id: gameId,
+              name: prev ? prev.name : prettyGameName(file.name),
+              entryFile: entryCandidate,
+              fileCount: extractedFiles.length,
+              totalSize: totalSize,
+              updatedAt: Date.now()
+            };
+          } else {
+            const inferredName = rootPrefix ? prettyGameName(rootPrefix.replace(/\/$/, '')) : prettyGameName(file.name);
+            gameRecord = {
+              id: gameId,
+              name: inferredName,
+              entryFile: entryCandidate,
+              fileCount: extractedFiles.length,
+              totalSize: totalSize,
+              updatedAt: Date.now()
+            };
+          }
+
+          setProgress(true, 'Saving to Device...', 'Writing to IndexedDB...', 92, extractedFiles.length + ' files (' + formatBytes(totalSize) + ')');
+          await saveGameFiles(gameId, extractedFiles, true);
+          await saveGameRecord(gameRecord);
+          setProgress(false);
+
+          await refreshLibrary();
+          showToast(existingGameId ? 'Updated "' + gameRecord.name + '"!' : 'Added "' + gameRecord.name + '" to your vault!', 'success');
+        } catch (err) {
+          console.error('GameVault ZIP import failed:', err);
+          setProgress(false);
+          showToast('ZIP Import: ' + (err && err.message ? err.message : 'Unable to read this archive.'), 'error');
+        } finally {
+          // Clear the picker so the same file can be selected again after a failed import.
+          const newInput = el('input-new-zip');
+          const updateInput = el('input-update-zip');
+          if (newInput) newInput.value = '';
+          if (updateInput) updateInput.value = '';
+        }
+      }
+
+      // ============================================================
+      // 5. VIRTUAL BLOB URL ASSET LOADER & DOMPARSER IMPORT MAPS
+      // ============================================================
+      function revokeActiveBlobUrls() {
+        for (let i = 0; i < state.activeBlobUrls.length; i++) {
+          try { URL.revokeObjectURL(state.activeBlobUrls[i]); } catch (_) {}
+        }
+        state.activeBlobUrls = [];
+      }
+
+      function addConsoleLog(level, args) {
+        const logBox = el('console-logs');
+        const row = document.createElement('div');
+        const colors = {
+          error: 'text-red-400',
+          warn: 'text-amber-300',
+          info: 'text-sky-300',
+          log: 'text-slate-300'
+        };
+        row.className = (colors[level] || colors.log) + ' break-words';
+        const text = (Array.isArray(args) ? args : [args]).join(' ');
+        row.textContent = '[' + level.toUpperCase() + '] ' + text;
+        logBox.appendChild(row);
+        logBox.scrollTop = logBox.scrollHeight;
+
+        if (level === 'error') {
+          state.errorCount++;
+          const badge = el('console-badge');
+          badge.textContent = String(state.errorCount);
+          badge.classList.remove('hidden');
+        }
+      }
+
+      window.addEventListener('message', function (e) {
+        if (e.data && e.data.__gvLog) {
+          addConsoleLog(e.data.level, e.data.args);
+        }
+      });
+
+      function rewriteCssUrls(cssText, cssDir, urlMap) {
+        return cssText.replace(/url\(\s*(['"]?)([^'")]+)\1\s*\)/gi, function (match, quote, rawUrl) {
+          const resolved = resolveRelativePath(cssDir, rawUrl);
+          if (resolved && urlMap[resolved]) {
+            return 'url("' + urlMap[resolved] + '")';
+          }
+          return match;
+        });
+      }
+
+      function buildInterceptorScriptText(urlMap) {
+        const lowerMap = {};
+        const keys = Object.keys(urlMap);
+        for (let i = 0; i < keys.length; i++) {
+          lowerMap[keys[i].toLowerCase()] = urlMap[keys[i]];
+        }
+        const lines = [
+          '(function(){',
+          '  var __GV_MAP__ = ' + JSON.stringify(urlMap) + ';',
+          '  var __GV_LOWER__ = ' + JSON.stringify(lowerMap) + ';',
+          '  window.__GAMEVAULT_ASSET_MAP__ = __GV_MAP__;',
+          '  function __gvResolve(input) {',
+          '    if (typeof input !== "string") return null;',
+          '    var trimmed = input.trim();',
+          '    if (!trimmed || /^(https?:|data:|blob:|mailto:|tel:|#)/i.test(trimmed)) return null;',
+          '    var clean = trimmed.split("?")[0].split("#")[0].replace(/\\\\/g, "/").replace(/^(\\.\\/)+/, "").replace(/^\\/+/, "");',
+          '    if (__GV_MAP__[clean]) return __GV_MAP__[clean];',
+          '    var lower = clean.toLowerCase();',
+          '    if (__GV_LOWER__[lower]) return __GV_LOWER__[lower];',
+          '    try {',
+          '      var dec = decodeURIComponent(clean);',
+          '      if (__GV_MAP__[dec]) return __GV_MAP__[dec];',
+          '      if (__GV_LOWER__[dec.toLowerCase()]) return __GV_LOWER__[dec.toLowerCase()];',
+          '    } catch (_) {}',
+          '    return null;',
+          '  }',
+          '  function __gvRewriteSrcset(val) {',
+          '    if (typeof val !== "string") return val;',
+          '    return val.split(",").map(function(part) {',
+          '      var pieces = part.trim().split(/\\s+/);',
+          '      var mapped = __gvResolve(pieces[0]);',
+          '      if (mapped) pieces[0] = mapped;',
+          '      return pieces.join(" ");',
+          '    }).join(", ");',
+          '  }',
+          '  function __gvRewriteStyleBg(styleVal) {',
+          '    if (typeof styleVal !== "string" || styleVal.indexOf("url(") === -1) return styleVal;',
+          '    return styleVal.replace(/url\\(\\s*([\x27"]?)([^\x27")]+)\\1\\s*\\)/gi, function(m, q, u) {',
+          '      var mapped = __gvResolve(u);',
+          '      return mapped ? "url(\\"" + mapped + "\\")" : m;',
+          '    });',
+          '  }',
+          '  try {',
+          '    var imgSrcDesc = Object.getOwnPropertyDescriptor(HTMLImageElement.prototype, "src");',
+          '    if (imgSrcDesc && imgSrcDesc.set) {',
+          '      Object.defineProperty(HTMLImageElement.prototype, "src", {',
+          '        configurable: true, enumerable: true, get: imgSrcDesc.get,',
+          '        set: function(v) { return imgSrcDesc.set.call(this, __gvResolve(v) || v); }',
+          '      });',
+          '    }',
+          '    var imgSrcsetDesc = Object.getOwnPropertyDescriptor(HTMLImageElement.prototype, "srcset");',
+          '    if (imgSrcsetDesc && imgSrcsetDesc.set) {',
+          '      Object.defineProperty(HTMLImageElement.prototype, "srcset", {',
+          '        configurable: true, enumerable: true, get: imgSrcsetDesc.get,',
+          '        set: function(v) { return imgSrcsetDesc.set.call(this, __gvRewriteSrcset(v)); }',
+          '      });',
+          '    }',
+          '  } catch (_) {}',
+          '  var _origSetAttr = Element.prototype.setAttribute;',
+          '  var _ATTR_TAGS = { IMG: 1, SCRIPT: 1, LINK: 1, SOURCE: 1, AUDIO: 1, VIDEO: 1, IMAGE: 1 };',
+          '  Element.prototype.setAttribute = function(name, value) {',
+          '    var attr = typeof name === "string" ? name.toLowerCase() : "";',
+          '    var tag = this.tagName ? this.tagName.toUpperCase() : "";',
+          '    if ((attr === "src" || attr === "href" || attr === "poster") && _ATTR_TAGS[tag]) {',
+          '      var mapped = __gvResolve(String(value));',
+          '      if (mapped) return _origSetAttr.call(this, name, mapped);',
+          '    } else if (attr === "srcset" && (tag === "IMG" || tag === "SOURCE")) {',
+          '      return _origSetAttr.call(this, name, __gvRewriteSrcset(String(value)));',
+          '    } else if (attr === "style" && typeof value === "string") {',
+          '      return _origSetAttr.call(this, name, __gvRewriteStyleBg(value));',
+          '    }',
+          '    return _origSetAttr.call(this, name, value);',
+          '  };',
+          '  function __gvPatchNode(node) {',
+          '    if (!node || node.nodeType !== 1) return;',
+          '    var tag = node.tagName ? node.tagName.toUpperCase() : "";',
+          '    if (tag === "IMG" || tag === "SOURCE" || tag === "VIDEO" || tag === "AUDIO") {',
+          '      var rawSrc = node.getAttribute("src");',
+          '      var mapped = __gvResolve(rawSrc);',
+          '      if (mapped) _origSetAttr.call(node, "src", mapped);',
+          '      var rawSrcset = node.getAttribute("srcset");',
+          '      if (rawSrcset) {',
+          '        var nextSrcset = __gvRewriteSrcset(rawSrcset);',
+          '        if (nextSrcset !== rawSrcset) _origSetAttr.call(node, "srcset", nextSrcset);',
+          '      }',
+          '    }',
+          '    var rawStyle = node.getAttribute && node.getAttribute("style");',
+          '    if (rawStyle && rawStyle.indexOf("url(") !== -1) {',
+          '      var nextStyle = __gvRewriteStyleBg(rawStyle);',
+          '      if (nextStyle !== rawStyle) _origSetAttr.call(node, "style", nextStyle);',
+          '    }',
+          '    if (node.querySelectorAll) {',
+          '      var list = node.querySelectorAll("img[src],source[src],video[src],audio[src],[style*=\\"url(\\"]");',
+          '      for (var i = 0; i < list.length; i++) __gvPatchNode(list[i]);',
+          '    }',
+          '  }',
+          '  var _mo = new MutationObserver(function(mutations) {',
+          '    for (var i = 0; i < mutations.length; i++) {',
+          '      var m = mutations[i];',
+          '      if (m.type === "childList") {',
+          '        for (var j = 0; j < m.addedNodes.length; j++) __gvPatchNode(m.addedNodes[j]);',
+          '      } else if (m.type === "attributes") {',
+          '        __gvPatchNode(m.target);',
+          '      }',
+          '    }',
+          '  });',
+          '  _mo.observe(document.documentElement, { childList: true, subtree: true, attributes: true, attributeFilter: ["src", "srcset", "style"] });',
+          '  var _OrigRequest = window.Request;',
+          '  if (typeof _OrigRequest === "function") {',
+          '    function __GvRequest(input, init) {',
+          '      if (typeof input === "string") {',
+          '        var mapped = __gvResolve(input);',
+          '        if (mapped) return new _OrigRequest(mapped, init);',
+          '      } else if (input && typeof input.url === "string") {',
+          '        var mappedReq = __gvResolve(input.url);',
+          '        if (mappedReq) return new _OrigRequest(mappedReq, init);',
+          '      }',
+          '      return new _OrigRequest(input, init);',
+          '    }',
+          '    __GvRequest.prototype = _OrigRequest.prototype;',
+          '    try {',
+          '      Object.setPrototypeOf(__GvRequest, _OrigRequest);',
+          '    } catch (_) {}',
+          '    window.Request = __GvRequest;',
+          '  }',
+          '  var _origFetch = window.fetch.bind(window);',
+          '  window.fetch = function(input, init) {',
+          '    if (typeof input === "string") {',
+          '      var mapped = __gvResolve(input);',
+          '      if (mapped) return _origFetch(mapped, init);',
+          '    } else if (input && typeof input.url === "string") {',
+          '      var mapped2 = __gvResolve(input.url);',
+          '      if (mapped2) return _origFetch(mapped2, init);',
+          '    }',
+          '    return _origFetch(input, init);',
+          '  };',
+          '  var _origOpen = XMLHttpRequest.prototype.open;',
+          '  XMLHttpRequest.prototype.open = function(method, url) {',
+          '    if (typeof url === "string") {',
+          '      var mapped = __gvResolve(url);',
+          '      if (mapped) {',
+          '        var args = Array.prototype.slice.call(arguments);',
+          '        args[1] = mapped;',
+          '        return _origOpen.apply(this, args);',
+          '      }',
+          '    }',
+          '    return _origOpen.apply(this, arguments);',
+          '  };',
+          '  function _send(level, rawArgs) {',
+          '    try {',
+          '      var out = [];',
+          '      for (var i = 0; i < rawArgs.length; i++) {',
+          '        var a = rawArgs[i];',
+          '        if (a instanceof Error) out.push(a.message + (a.stack ? "\\n" + a.stack.split("\\n")[1] : ""));',
+          '        else if (typeof a === "object") { try { out.push(JSON.stringify(a)); } catch(_) { out.push(String(a)); } }',
+          '        else out.push(String(a));',
+          '      }',
+          '      parent.postMessage({ __gvLog: true, level: level, args: out }, "*");',
+          '    } catch (_) {}',
+          '  }',
+          '  ["log", "warn", "error", "info"].forEach(function(lvl) {',
+          '    var orig = console[lvl].bind(console);',
+          '    console[lvl] = function() { _send(lvl, arguments); return orig.apply(console, arguments); };',
+          '  });',
+          '  window.addEventListener("error", function(e) {',
+          '    _send("error", [e.message + (e.filename ? " (" + e.filename.split("/").pop() + ":" + e.lineno + ")" : "")]);',
+          '  });',
+          '  window.addEventListener("unhandledrejection", function(e) {',
+          '    _send("error", ["Unhandled Promise Rejection: " + (e.reason && e.reason.message ? e.reason.message : e.reason)]);',
+          '  });',
+          '})();'
+        ];
+        return lines.join('\n');
+      }
+
+      async function launchGame(gameId) {
+        const game = state.games.find(function (g) { return g.id === gameId; });
+        if (!game) return;
+
+        state.activeGameId = gameId;
+        state.errorCount = 0;
+        el('console-logs').innerHTML = '';
+        el('console-badge').classList.add('hidden');
+        el('player-title').textContent = game.name;
+        el('player-overlay').classList.remove('hidden');
+        revokeActiveBlobUrls();
+
+        addConsoleLog('info', ['Loading "' + game.name + '" from IndexedDB...']);
+
+        try {
+          const files = await getGameFiles(gameId);
+          if (!files.length) throw new Error('No files found for this game.');
+
+          const urlMap = {};
+          const lowerUrlMap = {};
+          const fileByPath = {};
+          const allPaths = [];
+
+          // 1. Create initial Blob URLs for binary & static assets
+          for (let i = 0; i < files.length; i++) {
+            const f = files[i];
+            fileByPath[f.path] = f;
+            allPaths.push(f.path);
+            const ext = getExt(f.path);
+            if (ext !== 'css' && ext !== 'js' && ext !== 'mjs') {
+              const url = URL.createObjectURL(f.blob);
+              urlMap[f.path] = url;
+              lowerUrlMap[f.path.toLowerCase()] = url;
+              state.activeBlobUrls.push(url);
+            }
+          }
+
+          // 2. Rewrite CSS url(...) references
+          for (let i = 0; i < files.length; i++) {
+            const f = files[i];
+            if (getExt(f.path) === 'css') {
+              const cssDir = f.path.includes('/') ? f.path.slice(0, f.path.lastIndexOf('/')) : '';
+              const text = await f.blob.text();
+              const rewritten = rewriteCssUrls(text, cssDir, urlMap);
+              const url = URL.createObjectURL(new Blob([rewritten], { type: 'text/css' }));
+              urlMap[f.path] = url;
+              lowerUrlMap[f.path.toLowerCase()] = url;
+              state.activeBlobUrls.push(url);
+            }
+          }
+
+          // 3. Read all JS/MJS sources (including assets/vendor/) and allocate initial Blob URLs
+          const jsFiles = [];
+          const jsTexts = {};
+          for (let i = 0; i < files.length; i++) {
+            const f = files[i];
+            const ext = getExt(f.path);
+            if (ext === 'js' || ext === 'mjs') {
+              jsFiles.push(f);
+              jsTexts[f.path] = await f.blob.text();
+              const url = URL.createObjectURL(f.blob);
+              urlMap[f.path] = url;
+              lowerUrlMap[f.path.toLowerCase()] = url;
+              state.activeBlobUrls.push(url);
+            }
+          }
+
+          // 4. Parse entry HTML cleanly with DOMParser (no brittle regexes!)
+          const entryFile = fileByPath[game.entryFile] || files.find(function (f) { return /\.html?$/i.test(f.path); });
+          if (!entryFile) throw new Error('No HTML entry file found in this game.');
+
+          const entryDir = entryFile.path.includes('/') ? entryFile.path.slice(0, entryFile.path.lastIndexOf('/')) : '';
+          const rawHtml = await entryFile.blob.text();
+          const parser = new DOMParser();
+          const doc = parser.parseFromString(rawHtml, 'text/html');
+
+          // 5. Parse & expand <script type="importmap"> entries
+          const exactImports = {};
+          const prefixImports = [];
+          const importMapNodes = doc.querySelectorAll('script[type="importmap"]');
+
+          for (let i = 0; i < importMapNodes.length; i++) {
+            const node = importMapNodes[i];
+            try {
+              const map = JSON.parse(node.textContent || '{}');
+              if (map && map.imports && typeof map.imports === 'object') {
+                const newImports = {};
+                const entries = Object.entries(map.imports);
+                for (let j = 0; j < entries.length; j++) {
+                  const spec = entries[j][0];
+                  const rawTarget = entries[j][1];
+                  if (typeof rawTarget !== 'string' || !rawTarget.trim()) continue;
+                  const target = rawTarget.trim();
+                  if (/^(https?:|data:|blob:)/i.test(target)) {
+                    newImports[spec] = target;
+                    if (spec.endsWith('/')) prefixImports.push([spec, target]);
+                    else exactImports[spec] = target;
+                    continue;
+                  }
+                  const resolved = resolveRelativePath(entryDir, target);
+                  if (!resolved) continue;
+
+                  if (spec.endsWith('/')) {
+                    const prefixPath = resolved.endsWith('/') ? resolved : resolved + '/';
+                    prefixImports.push([spec, prefixPath]);
+                    // Expand trailing-slash prefix into explicit exact-match Blob URL entries
+                    for (let k = 0; k < allPaths.length; k++) {
+                      const filePath = allPaths[k];
+                      if (filePath.startsWith(prefixPath) && urlMap[filePath]) {
+                        const expandedSpec = spec + filePath.slice(prefixPath.length);
+                        newImports[expandedSpec] = urlMap[filePath];
+                        exactImports[expandedSpec] = urlMap[filePath];
+                      }
+                    }
+                  } else if (urlMap[resolved]) {
+                    newImports[spec] = urlMap[resolved];
+                    exactImports[spec] = urlMap[resolved];
+                  }
+                }
+                map.imports = newImports;
+                node.textContent = JSON.stringify(map);
+              }
+            } catch (err) {
+              console.warn('Could not parse importmap:', err);
+            }
+          }
+
+          prefixImports.sort(function (a, b) { return b[0].length - a[0].length; });
+
+          // 6. Two-pass JS/MJS rewrite so nested modules resolve to updated Blob URLs
+          const pathByOldUrl = {};
+          for (let i = 0; i < jsFiles.length; i++) {
+            pathByOldUrl[urlMap[jsFiles[i].path]] = jsFiles[i].path;
+          }
+
+          function setJsText(f, nextText) {
+            if (nextText === jsTexts[f.path]) return false;
+            const oldUrl = urlMap[f.path];
+            jsTexts[f.path] = nextText;
+            const nextUrl = URL.createObjectURL(new Blob([nextText], { type: 'text/javascript' }));
+            urlMap[f.path] = nextUrl;
+            lowerUrlMap[f.path.toLowerCase()] = nextUrl;
+            state.activeBlobUrls.push(nextUrl);
+
+            // Keep exactImports pointing at the newest Blob URL
+            const specKeys = Object.keys(exactImports);
+            for (let s = 0; s < specKeys.length; s++) {
+              if (exactImports[specKeys[s]] === oldUrl) {
+                exactImports[specKeys[s]] = nextUrl;
+              }
+            }
+            pathByOldUrl[nextUrl] = f.path;
+            return true;
+          }
+
+          for (let pass = 0; pass < 2; pass++) {
+            for (let i = 0; i < jsFiles.length; i++) {
+              const f = jsFiles[i];
+              const dir = f.path.includes('/') ? f.path.slice(0, f.path.lastIndexOf('/')) : '';
+              const rewritten = rewriteJsImports(jsTexts[f.path], dir, urlMap, lowerUrlMap, exactImports, prefixImports);
+              setJsText(f, rewritten);
+            }
+          }
+
+          // Fixed-point pass: earlier passes may have embedded a dependency's old
+          // unrewritten Blob URL before that dependency was itself rewritten.
+          // Replace stale Blob URLs with each file's newest URL until stable.
+          for (let round = 0; round < 12; round++) {
+            const replacements = [];
+            const oldUrls = Object.keys(pathByOldUrl);
+            for (let i = 0; i < oldUrls.length; i++) {
+              const oldUrl = oldUrls[i];
+              const p = pathByOldUrl[oldUrl];
+              const latest = urlMap[p];
+              if (latest && latest !== oldUrl) replacements.push([oldUrl, latest]);
+            }
+            let changed = false;
+            for (let i = 0; i < jsFiles.length; i++) {
+              const f = jsFiles[i];
+              let next = jsTexts[f.path];
+              for (let j = 0; j < replacements.length; j++) {
+                if (next.indexOf(replacements[j][0]) !== -1) {
+                  next = next.split(replacements[j][0]).join(replacements[j][1]);
+                }
+              }
+              if (next !== jsTexts[f.path] && setJsText(f, next)) changed = true;
+            }
+            if (!changed) break;
+          }
+
+          // Update import map JSON with final rewritten Blob URLs
+          for (let i = 0; i < importMapNodes.length; i++) {
+            const node = importMapNodes[i];
+            try {
+              const map = JSON.parse(node.textContent || '{}');
+              if (map && map.imports) {
+                const updated = {};
+                const specs = Object.keys(map.imports);
+                for (let s = 0; s < specs.length; s++) {
+                  const sp = specs[s];
+                  const val = map.imports[sp];
+                  const p = pathByOldUrl[val];
+                  updated[sp] = (p && urlMap[p]) ? urlMap[p] : val;
+                }
+                map.imports = updated;
+                node.textContent = JSON.stringify(map);
+              }
+            } catch (_) {}
+          }
+
+          // 7. Rewrite inline <script type="module"> blocks
+          const inlineModules = doc.querySelectorAll('script[type="module"]:not([src])');
+          for (let i = 0; i < inlineModules.length; i++) {
+            const node = inlineModules[i];
+            node.textContent = rewriteJsImports(node.textContent || '', entryDir, urlMap, lowerUrlMap, exactImports, prefixImports);
+          }
+
+          // 8. Rewrite static src / href attributes on elements
+          const attrNodes = doc.querySelectorAll('[src], [href]');
+          for (let i = 0; i < attrNodes.length; i++) {
+            const node = attrNodes[i];
+            if (node.hasAttribute('src')) {
+              const resolved = resolveRelativePath(entryDir, node.getAttribute('src'));
+              if (resolved && urlMap[resolved]) node.setAttribute('src', urlMap[resolved]);
+            }
+            if (node.hasAttribute('href')) {
+              const resolved = resolveRelativePath(entryDir, node.getAttribute('href'));
+              if (resolved && urlMap[resolved]) node.setAttribute('href', urlMap[resolved]);
+            }
+          }
+
+          // 9. Inject runtime interceptor script at the very top of <head>
+          const interceptorEl = doc.createElement('script');
+          interceptorEl.textContent = buildInterceptorScriptText(urlMap);
+          const head = doc.head || doc.documentElement;
+          head.insertBefore(interceptorEl, head.firstChild);
+
+          // 10. Serialize back to HTML and launch via srcdoc.
+          // A srcdoc iframe with allow-same-origin inherits GameVault's origin, so the
+          // blob URLs created above (CSS, JS modules, assets) remain same-origin. Launching
+          // through an entry blob URL makes the iframe opaque-origin in content:// pages
+          // and blocks those subresources.
+          const finalHtml = '<!DOCTYPE html>\n' + doc.documentElement.outerHTML;
+          const frame = el('game-iframe');
+          frame.removeAttribute('src');
+          frame.srcdoc = finalHtml;
+
+          addConsoleLog('info', ['Ready — mounted ' + files.length + ' local assets.']);
+        } catch (err) {
+          console.error(err);
+          addConsoleLog('error', [err.message]);
+          showToast('Failed to launch game: ' + err.message, 'error');
+        }
+      }
+
+      // ============================================================
+      // 6. FILE BROWSER MODAL
+      // ============================================================
+      async function openFileBrowser(gameId) {
+        const game = state.games.find(function (g) { return g.id === gameId; });
+        if (!game) return;
+        state.activeGameId = gameId;
+        state.activeFiles = (await getGameFiles(gameId)).sort(function (a, b) {
+          return a.path.localeCompare(b.path);
+        });
+        el('files-modal-title').textContent = game.name;
+        el('files-modal-meta').textContent = game.fileCount + ' files • ' + formatBytes(game.totalSize);
+        el('file-search').value = '';
+        el('inspector-path').textContent = 'Select a file to inspect';
+        el('inspector-content').textContent = 'Tap any text file (.html, .js, .css, .md, .json) to inspect its contents.';
+        el('btn-replace-inspected').classList.add('hidden');
+        renderFileList('');
+        el('files-modal').classList.remove('hidden');
+      }
+
+      function renderFileList(query) {
+        const q = query.trim().toLowerCase();
+        const filtered = state.activeFiles.filter(function (f) {
+          return !q || f.path.toLowerCase().includes(q);
+        });
+        const list = el('file-list');
+
+        if (!filtered.length) {
+          list.innerHTML = '<div class="p-6 text-center text-xs text-slate-500">No files match "' + escapeHtml(query) + '"</div>';
+          return;
+        }
+
+        list.innerHTML = filtered.map(function (f) {
+          return '<button type="button" data-path="' + escapeHtml(f.path) + '" ' +
+            'class="file-row w-full flex items-center justify-between gap-2 px-3 py-2.5 text-left hover:bg-vault-card/80 active:bg-indigo-500/15 rounded-lg transition">' +
+            '<div class="min-w-0">' +
+            '<p class="text-xs font-mono text-slate-200 truncate">' + escapeHtml(f.path) + '</p>' +
+            '<p class="text-[10px] text-slate-500">' + escapeHtml(f.mimeType) + '</p>' +
+            '</div>' +
+            '<span class="text-[10px] font-mono text-slate-400 shrink-0">' + formatBytes(f.size) + '</span>' +
+            '</button>';
+        }).join('');
+
+        list.querySelectorAll('.file-row').forEach(function (btn) {
+          btn.addEventListener('click', function () { inspectFile(btn.dataset.path); });
+        });
+      }
+
+      async function inspectFile(path) {
+        const file = state.activeFiles.find(function (f) { return f.path === path; });
+        if (!file) return;
+        state.replaceTargetPath = path;
+        el('file-inspector').classList.remove('hidden');
+        el('file-inspector').classList.add('flex');
+        el('inspector-path').textContent = path;
+        el('btn-replace-inspected').classList.remove('hidden');
+
+        if (isTextFile(path) && file.size <= 512 * 1024) {
+          el('inspector-content').textContent = await file.blob.text();
+        } else {
+          el('inspector-content').textContent =
+            'Binary or large file (' + formatBytes(file.size) + ', ' + file.mimeType + ').\nTap "Replace" above to swap this file with an updated version.';
+        }
+      }
+
+      // ============================================================
+      // 7. LIBRARY RENDERING
+      // ============================================================
+      async function refreshLibrary() {
+        state.games = await getAllGames();
+        const totalBytes = state.games.reduce(function (acc, g) { return acc + (g.totalSize || 0); }, 0);
+        const storageLabel = formatBytes(totalBytes) + ' used';
+        el('storage-indicator').textContent = storageLabel;
+        el('storage-indicator-mobile').textContent = storageLabel;
+        el('game-count').textContent = String(state.games.length);
+
+        const hasGames = state.games.length > 0;
+        el('empty-state').classList.toggle('hidden', hasGames);
+        el('dropzone').classList.toggle('hidden', !hasGames);
+        el('library-header').classList.toggle('hidden', !hasGames);
+
+        const grid = el('game-grid');
+        grid.innerHTML = state.games.map(function (g) {
+          return '<article class="animate-fade-in rounded-2xl bg-vault-card border border-vault-border p-4 sm:p-5 flex flex-col justify-between shadow-lg hover:border-indigo-500/40 transition">' +
+            '<div>' +
+            '<div class="flex items-start justify-between gap-2 mb-3">' +
+            '<div class="w-10 h-10 rounded-xl bg-indigo-500/15 border border-indigo-500/25 flex items-center justify-center shrink-0">' +
+            '<svg class="w-5 h-5 text-indigo-400" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">' +
+            '<path stroke-linecap="round" stroke-linejoin="round" d="M20 7l-8-4-8 4m16 0l-8 4m8-4v10l-8 4m0-10L4 7m8 4v10M4 7v10l8 4" />' +
+            '</svg>' +
+            '</div>' +
+            '<div class="flex items-center gap-1.5">' +
+            '<button type="button" data-action="rename" data-id="' + escapeHtml(g.id) + '" title="Rename" ' +
+            'class="p-1.5 rounded-lg bg-vault-surface hover:bg-slate-700 border border-vault-border text-slate-400 hover:text-white transition">' +
+            '<svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">' +
+            '<path stroke-linecap="round" stroke-linejoin="round" d="M15.232 5.232l3.536 3.536m-2.036-5.036a2.5 2.5 0 113.536 3.536L6.5 21.036H3v-3.572L16.732 3.732z" />' +
+            '</svg>' +
+            '</button>' +
+            '<span class="px-2 py-0.5 rounded-full bg-vault-surface border border-vault-border text-[10px] font-mono text-slate-400">' +
+            timeAgo(g.updatedAt) +
+            '</span>' +
+            '</div>' +
+            '</div>' +
+            '<h3 class="text-base font-bold text-white leading-snug line-clamp-2 mb-1.5">' + escapeHtml(g.name) + '</h3>' +
+            '<p class="text-xs text-slate-400 font-mono mb-4">' +
+            g.fileCount + ' files &bull; ' + formatBytes(g.totalSize) + ' &bull; <span class="text-indigo-300">' + escapeHtml(g.entryFile) + '</span>' +
+            '</p>' +
+            '</div>' +
+            '<div class="flex flex-col gap-2">' +
+            '<button type="button" data-action="play" data-id="' + escapeHtml(g.id) + '" ' +
+            'class="w-full flex items-center justify-center gap-2 py-2.5 px-4 rounded-xl bg-indigo-600 hover:bg-indigo-500 active:scale-[0.98] text-white text-sm font-semibold shadow-md shadow-indigo-600/20 transition">' +
+            '<svg class="w-4 h-4" fill="currentColor" viewBox="0 0 20 20">' +
+            '<path d="M6.3 2.841A1.5 1.5 0 004 4.11V15.89a1.5 1.5 0 002.3 1.269l9.344-5.89a1.5 1.5 0 000-2.538L6.3 2.84z" />' +
+            '</svg>' +
+            '<span>Play</span>' +
+            '</button>' +
+            '<div class="grid grid-cols-3 gap-1.5">' +
+            '<button type="button" data-action="files" data-id="' + escapeHtml(g.id) + '" ' +
+            'class="py-2 px-2 rounded-lg bg-vault-surface hover:bg-slate-700 border border-vault-border text-xs font-medium text-slate-200 transition">Files</button>' +
+            '<button type="button" data-action="update" data-id="' + escapeHtml(g.id) + '" ' +
+            'class="py-2 px-2 rounded-lg bg-vault-surface hover:bg-slate-700 border border-vault-border text-xs font-medium text-indigo-300 transition">Update ZIP</button>' +
+            '<button type="button" data-action="delete" data-id="' + escapeHtml(g.id) + '" ' +
+            'class="py-2 px-2 rounded-lg bg-vault-surface hover:bg-red-950/70 border border-vault-border hover:border-red-500/40 text-xs font-medium text-red-400 transition">Delete</button>' +
+            '</div>' +
+            '</div>' +
+            '</article>';
+        }).join('');
+
+        grid.querySelectorAll('button[data-action]').forEach(function (btn) {
+          btn.addEventListener('click', function () {
+            const action = btn.dataset.action;
+            const id = btn.dataset.id;
+            if (action === 'play') launchGame(id);
+            else if (action === 'files') openFileBrowser(id);
+            else if (action === 'rename') openRename(id);
+            else if (action === 'update') {
+              state.updatingGameId = id;
+              el('input-update-zip').value = '';
+              el('input-update-zip').click();
+            } else if (action === 'delete') {
+              const g = state.games.find(function (x) { return x.id === id; });
+              openConfirm('Delete "' + (g ? g.name : 'this game') + '" and all of its stored files?', async function () {
+                await deleteGame(id);
+                await refreshLibrary();
+                showToast('Game removed from local storage.', 'info');
+              });
+            }
+          });
+        });
+      }
+
+      // ============================================================
+      // 8. EVENT LISTENERS
+      // ============================================================
+      function triggerFileInput(inputEl, label) {
+        try {
+          if (!inputEl) {
+            showToast('File input not available.', 'error');
+            return;
+          }
+          inputEl.value = '';
+          inputEl.click();
+        } catch (err) {
+          console.error(err);
+          showToast('Could not open file picker for ' + label + '. Try drag & drop or Chrome.', 'error');
+        }
+      }
+
+      function triggerNewZip() {
+        triggerFileInput(el('input-new-zip'), 'ZIP import');
+      }
+
+      el('btn-add-game').addEventListener('click', triggerNewZip);
+      el('btn-empty-add').addEventListener('click', triggerNewZip);
+      el('dropzone').addEventListener('click', triggerNewZip);
+      el('empty-dropzone').addEventListener('click', function (e) {
+        if (e.target.closest('#btn-empty-add')) return;
+        triggerNewZip();
+      });
+
+      el('input-new-zip').addEventListener('change', function (e) {
+        const file = e.target.files && e.target.files[0];
+        if (file) handleZipUpload(file, null);
+      });
+
+      el('input-update-zip').addEventListener('change', function (e) {
+        const file = e.target.files && e.target.files[0];
+        if (file && state.updatingGameId) {
+          handleZipUpload(file, state.updatingGameId);
+          state.updatingGameId = null;
+        }
+      });
+
+      if (typeof JSZip === 'undefined') {
+        el('jszip-warning').classList.remove('hidden');
+      }
+
+      ['dropzone', 'empty-dropzone'].forEach(function (id) {
+        const zone = el(id);
+        zone.addEventListener('dragover', function (e) { e.preventDefault(); zone.classList.add('drop-active'); });
+        zone.addEventListener('dragleave', function () { zone.classList.remove('drop-active'); });
+        zone.addEventListener('drop', function (e) {
+          e.preventDefault();
+          zone.classList.remove('drop-active');
+          const file = e.dataTransfer.files && e.dataTransfer.files[0];
+          if (file && /\.zip$/i.test(file.name)) handleZipUpload(file, null);
+          else showToast('Please drop a valid .zip file.', 'error');
+        });
+      });
+
+      // Rename modal
+      el('btn-rename-cancel').addEventListener('click', function () {
+        el('rename-modal').classList.add('hidden');
+        state.renamingGameId = null;
+      });
+      el('btn-rename-save').addEventListener('click', async function () {
+        const newName = el('rename-input').value.trim();
+        if (!newName || !state.renamingGameId) return;
+        const game = state.games.find(function (g) { return g.id === state.renamingGameId; });
+        if (game) {
+          game.name = newName;
+          game.updatedAt = Date.now();
+          await saveGameRecord(game);
+          await refreshLibrary();
+          showToast('Renamed to "' + newName + '"', 'success');
+        }
+        el('rename-modal').classList.add('hidden');
+        state.renamingGameId = null;
+      });
+
+      // File Browser
+      el('btn-close-files').addEventListener('click', function () { el('files-modal').classList.add('hidden'); });
+      el('file-search').addEventListener('input', function (e) { renderFileList(e.target.value); });
+      el('btn-add-single-file').addEventListener('click', function () {
+        state.replaceTargetPath = null;
+        el('input-single-file').value = '';
+        el('input-single-file').click();
+      });
+      el('btn-replace-inspected').addEventListener('click', function () {
+        el('input-single-file').value = '';
+        el('input-single-file').click();
+      });
+      el('input-single-file').addEventListener('change', async function (e) {
+        const file = e.target.files && e.target.files[0];
+        if (!file || !state.activeGameId) return;
+        const targetPath = state.replaceTargetPath || file.name;
+        await putSingleFile(state.activeGameId, targetPath, file);
+        await refreshLibrary();
+        await openFileBrowser(state.activeGameId);
+        showToast('Saved "' + targetPath + '"!', 'success');
+      });
+
+      // Confirm modal
+      el('btn-confirm-cancel').addEventListener('click', function () {
+        el('confirm-modal').classList.add('hidden');
+        state.confirmCallback = null;
+      });
+      el('btn-confirm-ok').addEventListener('click', async function () {
+        const cb = state.confirmCallback;
+        el('confirm-modal').classList.add('hidden');
+        state.confirmCallback = null;
+        if (cb) await cb();
+      });
+
+      // Player Toolbar
+      el('btn-player-back').addEventListener('click', function () {
+        const frame = el('game-iframe');
+        frame.removeAttribute('srcdoc');
+        frame.src = 'about:blank';
+        el('player-overlay').classList.add('hidden');
+        el('player-console').classList.add('hidden');
+        revokeActiveBlobUrls();
+      });
+      el('btn-player-reload').addEventListener('click', function () {
+        if (state.activeGameId) {
+          const frame = el('game-iframe');
+          frame.removeAttribute('srcdoc');
+          frame.src = 'about:blank';
+          setTimeout(function () { launchGame(state.activeGameId); }, 30);
+        }
+      });
+      el('btn-player-console').addEventListener('click', function () {
+        el('player-console').classList.toggle('hidden');
+      });
+      el('btn-clear-console').addEventListener('click', function () {
+        el('console-logs').innerHTML = '';
+        state.errorCount = 0;
+        el('console-badge').classList.add('hidden');
+      });
+      el('btn-player-fullscreen').addEventListener('click', function () {
+        const target = el('player-overlay');
+        if (!document.fullscreenElement && target.requestFullscreen) {
+          target.requestFullscreen().catch(function () {});
+        } else if (document.exitFullscreen) {
+          document.exitFullscreen().catch(function () {});
+        }
+      });
+
+      // Boot
+      openDB()
+        .then(function () { return refreshLibrary(); })
+        .catch(function (err) {
+          console.error(err);
+          showToast('IndexedDB could not be opened in this browser.', 'error');
+        });
+    })();
+  </script>
+</body>
+</html>
